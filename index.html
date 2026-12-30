@@ -144,6 +144,9 @@ ul.recs{gap:8px}
 .wk-name{flex:1;min-height:56px;border:1px solid var(--line);border-radius:12px;background:var(--surface);display:flex;align-items:center;gap:12px;padding:0 14px;text-align:left;font-size:18px;min-width:10em}
 .check{width:28px;height:28px;border-radius:8px;border:2px solid var(--line);display:inline-flex;align-items:center;justify-content:center;font-weight:700;flex:0 0 auto}
 .wk.on .wk-name{border:2px solid var(--accent);background:var(--accent-soft);padding:0 13px}
+.wk-fare{flex:1 0 100%;display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;padding-left:14px}
+.wk-fare label{flex:1;display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:center;min-width:14em}
+.wk-fare input{min-height:52px;border:1px solid var(--line);border-radius:12px;background:var(--surface);padding:6px 12px;text-align:right;font-size:18px;width:100%;min-width:0;font-variant-numeric:tabular-nums}
 .wk.on .check{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
 
 /* 明細 */
@@ -163,6 +166,7 @@ ul.recs{gap:8px}
 .adj-row{display:grid;grid-template-columns:1fr 9.5em;gap:10px;align-items:center;min-height:52px}
 .adj-row input{min-height:48px;border:1px solid var(--line);border-radius:10px;background:var(--bg);padding:6px 12px;text-align:right;font-size:18px;width:100%;font-variant-numeric:tabular-nums}
 .adj-row .num{text-align:right}
+.adj-row small{display:block;color:var(--muted);font-size:16px}
 .net{background:var(--accent);color:var(--on-accent);border-radius:12px;padding:14px 16px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
 .net strong{font-size:28px}
 .note{font-size:16px;color:var(--muted);margin:0}
@@ -226,21 +230,27 @@ const dayStr=n=>(n%1?n.toFixed(1):String(n));
 
 /* ---------- データ ---------- */
 /* 支払いは日当のみ・半日なし・源泉なし（外注）・基本20日締め（大工ごとに変更可：c.closing） */
-function blank(){return{v:2,sample:false,
+/* 交通費は実費。記録の大工ごとに workers[].fare（円）で持ち、明細で自動合計する */
+function blank(){return{v:3,sample:false,
   settings:{biz:'',addr:'',closing:20},
   carpenters:[],sites:[],records:[],
-  adjItems:[{id:'a1',name:'交通費',sign:1},{id:'a2',name:'立替金',sign:1},{id:'a3',name:'前払い',sign:-1},{id:'a4',name:'調整',sign:1}],
+  adjItems:[{id:'a2',name:'立替金',sign:1},{id:'a3',name:'前払い',sign:-1},{id:'a4',name:'調整',sign:1}],
   adj:{}}}
 let S;
 function load(){try{const t=localStorage.getItem(KEY);if(t)return JSON.parse(t)}catch(e){}return null}
 function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){toast('保存できませんでした（端末の保存領域を確認してください）')}}
+function migrate(d){if((d.v||1)<2)d=toV2(d);if(d.v<3)d=toV3(d);return d}
+// 手入力の「交通費」項目は記録からの自動合計に置きかえる。入力済みの金額があれば old を付けて残す
+function toV3(d){d.v=3;if(!Array.isArray(d.adjItems))return d;
+  const used=id=>Object.values(d.adj||{}).some(m=>Object.values(m||{}).some(v=>toNum((v||{})[id])!==0));
+  d.adjItems=d.adjItems.filter(a=>{if(a.name!=='交通費'||a.sign<0)return true;if(!used(a.id))return false;a.old=true;return true});return d}
 // 旧版（坪単価・半日・源泉あり）のデータを日当制に合わせる
-function migrate(d){if((d.v||1)>=2)return d;if(d.sample)return blank();
+function toV2(d){if(d.sample)return blank();
   d.v=2;d.settings={biz:d.settings?.biz||'',addr:d.settings?.addr||'',closing:20};delete d.grades;
   d.carpenters.forEach(c=>{delete c.type;c.daily=c.daily||0});
   d.sites.forEach(s=>{delete s.gradeId;delete s.floors;delete s.tsubo});
   d.records.forEach(r=>r.workers.forEach(w=>w.days=1));return d}
-S=load();if(!S||!Array.isArray(S.carpenters)){S=blank();save()}else if((S.v||1)<2){S=migrate(S);save()}
+S=load();if(!S||!Array.isArray(S.carpenters)){S=blank();save()}else if((S.v||1)<3){S=migrate(S);save()}
 
 // バックアップの中身を検査して、形の合わないものは読み込まない
 function clean(d){const ok=(c,m)=>{if(!c)throw new Error(m)};const ID=/^[A-Za-z0-9_-]{1,40}$/,str=v=>String(v??'').slice(0,200);
@@ -250,11 +260,13 @@ function clean(d){const ok=(c,m)=>{if(!c)throw new Error(m)};const ID=/^[A-Za-z0
   out.carpenters=d.carpenters.map(c=>{ok(ID.test(c.id),'id');const o={id:c.id,name:str(c.name),daily:Math.max(0,toNum(c.daily)),memo:str(c.memo)};if(c.closing!=null&&c.closing!=='')o.closing=cl(c.closing);return o});
   out.sites=d.sites.map(x=>{ok(ID.test(x.id),'id');return{id:x.id,name:str(x.name),place:str(x.place),created:/^\d{4}-\d{2}-\d{2}$/.test(x.created)?x.created:today()}});
   out.records=d.records.map(r=>{ok(ID.test(r.id)&&ID.test(r.siteId)&&/^\d{4}-\d{2}-\d{2}$/.test(r.date)&&Array.isArray(r.workers),'rec');
-    return{id:r.id,date:r.date,siteId:r.siteId,workers:r.workers.map(w=>{ok(ID.test(w.cid),'id');return{cid:w.cid,days:1}})}});
-  if(Array.isArray(d.adjItems))out.adjItems=d.adjItems.map(a=>{ok(ID.test(a.id),'id');return{id:a.id,name:str(a.name),sign:a.sign<0?-1:1}});
+    return{id:r.id,date:r.date,siteId:r.siteId,workers:r.workers.map(w=>{ok(ID.test(w.cid),'id');return worker(w.cid,w.fare)})}});
+  if(Array.isArray(d.adjItems))out.adjItems=d.adjItems.map(a=>{ok(ID.test(a.id),'id');const o={id:a.id,name:str(a.name),sign:a.sign<0?-1:1};if(a.old===true)o.old=true;return o});
   out.adj={};for(const k in d.adj||{}){ok(/^\d{4}-\d{2}$/.test(k),'adj');out.adj[k]={};
     for(const cid in d.adj[k]){ok(ID.test(cid),'id');out.adj[k][cid]={};for(const a in d.adj[k][cid]){ok(ID.test(a),'id');out.adj[k][cid][a]=toNum(d.adj[k][cid][a])}}}
   return out}
+// 記録に入れる大工1人分。交通費は0なら持たない
+function worker(cid,fare){const f=Math.max(0,Math.round(toNum(fare)));return f?{cid,days:1,fare:f}:{cid,days:1}}
 const carp=id=>S.carpenters.find(c=>c.id===id);
 const site=id=>S.sites.find(s=>s.id===id);
 const siteMeta=s=>s.place||'';
@@ -274,17 +286,19 @@ const rangeLabel=(k,c)=>{const[a,b]=periodRange(k,c);const f=s=>{const d=parseD(
 
 function calcSlip(cid,key){
   const c=carp(cid);if(!c)return null;
-  const cl=closingOf(c),[a,b]=periodRange(key,cl);const per={};
-  for(const r of S.records){if(r.date<a||r.date>b)continue;const w=r.workers.find(w=>w.cid===cid);if(!w)continue;per[r.siteId]=(per[r.siteId]||0)+1}
+  const cl=closingOf(c),[a,b]=periodRange(key,cl);const per={},fares=[];
+  for(const r of S.records){if(r.date<a||r.date>b)continue;const w=r.workers.find(w=>w.cid===cid);if(!w)continue;
+    const p=per[r.siteId]||(per[r.siteId]={days:0,fare:0});p.days++;if(w.fare){p.fare+=w.fare;fares.push(w.fare)}}
   const lines=[];
-  for(const sid in per){const s=site(sid),days=per[sid];
-    lines.push({sid,name:s?s.name:'（削除された現場）',days,amt:Math.round(days*(c.daily||0)),note:`日当 ${yen(c.daily||0)} × ${days}日`})}
+  for(const sid in per){const s=site(sid),{days,fare}=per[sid];
+    lines.push({sid,name:s?s.name:'（削除された現場）',days,fare,amt:Math.round(days*(c.daily||0)),note:`日当 ${yen(c.daily||0)} × ${days}日`})}
   lines.sort((x,y)=>x.name.localeCompare(y.name,'ja'));
   const sub=lines.reduce((x,l)=>x+l.amt,0),days=lines.reduce((x,l)=>x+l.days,0);
   const av=(S.adj[key]||{})[cid]||{};
-  const adjs=S.adjItems.map(it=>({...it,val:toNum(av[it.id])}));
+  const fare=fares.reduce((x,f)=>x+f,0),fareNote=!fare?'':fares.every(f=>f===fares[0])?`${yen(fares[0])} × ${fares.length}日`:`${fares.length}日分`;
+  const adjs=S.adjItems.map(it=>({...it,name:it.old&&fare?it.name+'（まとめ分）':it.name,val:toNum(av[it.id])})).filter(a=>!a.old||a.val);
   const adjSum=adjs.reduce((x,a)=>x+a.sign*a.val,0);
-  return{c,key,cl,own:cl!==S.settings.closing,lines,sub,days,adjs,adjSum,net:sub+adjSum}}
+  return{c,key,cl,own:cl!==S.settings.closing,lines,sub,days,fare,fareNote,adjs,adjSum,net:sub+fare+adjSum}}
 function allSlips(key){return S.carpenters.map(c=>calcSlip(c.id,key)).filter(s=>s&&(s.days>0||s.adjSum!==0))}
 // ホーム用：大工ごとに、今日が入る締め期間の明細
 function currentSlips(){const td=today();return S.carpenters.map(c=>calcSlip(c.id,periodOf(td,closingOf(c)))).filter(s=>s&&(s.days>0||s.adjSum!==0))}
@@ -312,7 +326,8 @@ function render(){
 }
 function recList(arr){return `<ul class="recs">${arr.map(r=>{const s=site(r.siteId);
   const ws=r.workers.map(w=>(carp(w.cid)?.name||'（削除）').split(/\s/)[0]).join('・');
-  return `<li><button class="rec" data-act="editRec" data-id="${esc(r.id)}"><span class="d">${fmtD(r.date)}</span><span class="s">${esc(s?s.name:'（削除された現場）')}<span class="w">${esc(ws)}</span></span></button></li>`}).join('')}</ul>`}
+  const fare=r.workers.reduce((x,w)=>x+(w.fare||0),0);
+  return `<li><button class="rec" data-act="editRec" data-id="${esc(r.id)}"><span class="d">${fmtD(r.date)}</span><span class="s">${esc(s?s.name:'（削除された現場）')}<span class="w">${esc(ws)}</span>${fare?`<span class="w">交通費 ${yen(fare)}</span>`:''}</span></button></li>`}).join('')}</ul>`}
 
 function vHome(){
   const key=periodOf(today()),slips=currentSlips(),total=slips.reduce((x,s)=>x+s.net,0);
@@ -354,13 +369,14 @@ function vPay(){
     return head+`<section class="card"><div class="row-between"><span>差引支給額の合計</span><strong class="num xl">${yen(total)}</strong></div>
     ${slips.length?`<ul class="plain">${slips.map(s=>`<li><button class="line" data-act="slip" data-cid="${esc(s.c.id)}" data-key="${key}"><span>${esc(s.c.name)}<br><span class="muted">日当 ${yen(s.c.daily||0)}・${dayStr(s.days)}日${s.own?`<br>${esc(closingLabel(s.cl))}（${rangeLabel(s.key,s.cl)}）`:''}</span></span><span></span><span class="num"><b>${yen(s.net)}</b> <span class="chev">›</span></span></button></li>`).join('')}</ul>`:'<p class="muted" style="margin:0">この期間の記録はありません。</p>'}
     ${none>0&&slips.length?`<p class="note">この期間に記録がない大工：${none}人</p>`:''}</section>
-    <p class="note">名前をタップすると明細が開きます。交通費などの手当・控除を入れてから渡してください。</p>`}
+    <p class="note">名前をタップすると明細が開きます。立替金などの手当・控除があれば入れてから渡してください。</p>`}
   if(ui.payView==='site'){const agg={};
-    slips.forEach(s=>s.lines.forEach(l=>{const a=agg[l.sid]||(agg[l.sid]={name:l.name,days:0,amt:0,sid:l.sid});a.days+=l.days;a.amt+=l.amt}));
-    const rows=Object.values(agg).sort((a,b)=>b.amt-a.amt);const tot=rows.reduce((x,r)=>x+r.amt,0);
+    slips.forEach(s=>s.lines.forEach(l=>{const a=agg[l.sid]||(agg[l.sid]={name:l.name,days:0,amt:0,fare:0,sid:l.sid});a.days+=l.days;a.amt+=l.amt;a.fare+=l.fare}));
+    const rows=Object.values(agg).sort((a,b)=>b.amt-a.amt);const tot=rows.reduce((x,r)=>x+r.amt,0),fare=rows.reduce((x,r)=>x+r.fare,0);
     return head+`<section class="card"><div class="row-between"><span>応援大工の人件費 合計</span><strong class="num xl">${yen(tot)}</strong></div>
-    ${rows.length?`<ul class="rows">${rows.map(r=>{const s=site(r.sid);return `<li class="rowitem"><span>${esc(r.name)}<span class="sub">延べ ${dayStr(r.days)}人工${s&&s.place?`・${esc(s.place)}`:''}</span></span><b class="num">${yen(r.amt)}</b></li>`}).join('')}</ul>`:'<p class="muted" style="margin:0">この期間の記録はありません。</p>'}</section>
-    <p class="note">「人工（にんく）」は大工1人が1日働いた量です。手当・控除は含みません。</p>`}
+    ${fare?`<div class="row-between"><span>交通費 合計</span><b class="num">${yen(fare)}</b></div>`:''}
+    ${rows.length?`<ul class="rows">${rows.map(r=>{const s=site(r.sid);return `<li class="rowitem"><span>${esc(r.name)}<span class="sub">延べ ${dayStr(r.days)}人工${s&&s.place?`・${esc(s.place)}`:''}${r.fare?`<br>ほかに交通費 ${yen(r.fare)}`:''}</span></span><b class="num">${yen(r.amt)}</b></li>`}).join('')}</ul>`:'<p class="muted" style="margin:0">この期間の記録はありません。</p>'}</section>
+    <p class="note">「人工（にんく）」は大工1人が1日働いた量です。人件費に交通費と手当・控除は含みません。</p>`}
   const months=[];for(let i=0;i<6;i++){const k=shiftKey(key,-i);const sl=allSlips(k);months.push({k,net:sl.reduce((x,s)=>x+s.net,0),days:sl.reduce((x,s)=>x+s.days,0)})}
   const max=Math.max(1,...months.map(m=>m.net));
   return head+`<section class="card"><div class="eyebrow">${periodLabel(key)}までの6か月（差引支給額の合計）</div>
@@ -381,7 +397,7 @@ function vSettings(){const st=S.settings;
     <p class="note">締め日がちがう大工さんは、上の「応援の大工」で名前をタップして個別に選べます。</p>
     <p class="note">作業代 ＝ 日当 × 来た日数。外注のため源泉徴収はしません。</p></section>
   <section class="card"><h2 class="h">手当・控除の項目</h2>
-    ${list(S.adjItems,'editAdj',a=>a.name,a=>a.sign>0?'支給に加える':'支給から差し引く')}
+    ${list(S.adjItems,'editAdj',a=>a.name,a=>a.old?'以前まとめて入力した分（今は記録から自動で合計）':a.sign>0?'支給に加える':'支給から差し引く')}
     <button class="btn ghost wide" data-act="editAdj">＋ 項目を追加</button></section>
   <section class="card"><h2 class="h">明細に載せる事業者情報</h2>
     <label class="fld"><span>事業者名</span><input id="s-biz" data-set="biz" value="${esc(st.biz)}" placeholder="例：○○工務店"></label>
@@ -400,14 +416,19 @@ function openRec(id,date){const r=id?S.records.find(x=>x.id===id):null;
   draft=r?JSON.parse(JSON.stringify(r)):{id:null,date:date||today(),siteId:null,workers:[]};renderRec()}
 function sitesByRecent(){const last={};S.records.forEach(r=>{if(!last[r.siteId]||r.date>last[r.siteId])last[r.siteId]=r.date});
   return [...S.sites].sort((a,b)=>{const x=last[a.id]||a.created||'',y=last[b.id]||b.created||'';return x<y?1:x>y?-1:0})}
+// 同じ現場でその大工に前回つけた交通費
+function lastFare(cid){let hit=null;for(const r of S.records){if(r.id===draft.id||r.siteId!==draft.siteId)continue;
+  const w=r.workers.find(w=>w.cid===cid);if(w&&w.fare&&(!hit||r.date>=hit.date))hit={date:r.date,fare:w.fare}}return hit}
+function fareRow(c,w){const l=lastFare(c.id);
+  return `<div class="wk-fare"><label><span>交通費</span><input id="fare-${esc(c.id)}" data-fare="${esc(c.id)}" inputmode="numeric" value="${esc(w.fare||'')}" placeholder="なければ空欄" aria-label="${esc(c.name)}の交通費"><span class="unit">円</span></label>${l?`<button class="link" data-act="fareLast" data-id="${esc(c.id)}" data-v="${l.fare}">前回 ${yen(l.fare)}</button>`:''}</div>`}
 function renderRec(){const d=draft;
   openSheet(`${sheetHead(d.id?'記録を直す':'作業の記録')}
   <label class="fld"><span>日にち</span><input type="date" id="rDate" value="${d.date}"></label>
   ${!d.id&&S.records.length?'<button class="btn ghost wide" data-act="recSame">前回と同じ現場・メンバーにする</button>':''}
   <div class="fld"><span>現場</span><div class="chips col">${sitesByRecent().map(s=>`<button class="chip ${d.siteId===s.id?'on':''}" data-act="recSite" data-id="${esc(s.id)}" aria-pressed="${d.siteId===s.id}"><b>${esc(s.name)}</b><small>${esc(siteMeta(s))}</small></button>`).join('')}
   <button class="chip add" data-act="newSiteFromRec">＋ 新しい現場を登録</button></div></div>
-  <div class="fld"><span>来た大工 <small>タップで選ぶ（何人でも）</small></span><div class="workers">${S.carpenters.map(c=>{const w=d.workers.find(w=>w.cid===c.id);
-    return `<div class="wk ${w?'on':''}"><button class="wk-name" data-act="recW" data-id="${esc(c.id)}" aria-pressed="${!!w}"><span class="check">${w?'✓':''}</span>${esc(c.name)}</button></div>`}).join('')}
+  <div class="fld"><span>来た大工 <small>タップで選ぶ（何人でも）。交通費はガソリン・高速・駐車場代などの合計</small></span><div class="workers">${S.carpenters.map(c=>{const w=d.workers.find(w=>w.cid===c.id);
+    return `<div class="wk ${w?'on':''}"><button class="wk-name" data-act="recW" data-id="${esc(c.id)}" aria-pressed="${!!w}"><span class="check">${w?'✓':''}</span>${esc(c.name)}</button>${w?fareRow(c,w):''}</div>`}).join('')}
   <button class="chip add" data-act="newCarpFromRec">＋ 大工を登録</button></div></div>
   <div class="sheet-actions">${d.id?'<button class="btn danger" data-act="recDel">削除</button>':''}<button class="btn primary grow" data-act="recSave">保存する</button></div>`)}
 
@@ -429,7 +450,7 @@ function renderCarp(){let cl=`<option value=""${F.closing===''?' selected':''}>�
   <div class="sheet-actions">${F.id?'<button class="btn danger" data-act="carpDel">削除</button>':''}<button class="btn" data-act="fCancel">もどる</button><button class="btn primary grow" data-act="carpSave">保存する</button></div>`)}
 function openAdj(id){const a=id?S.adjItems.find(x=>x.id===id):null;F=a?{...a}:{id:null,name:'',sign:1};fRet=null;renderAdj()}
 function renderAdj(){openSheet(`${sheetHead(F.id?'項目を直す':'項目を追加')}
-  <label class="fld"><span>項目名</span><input id="f-name" data-k="name" value="${esc(F.name)}" placeholder="例：駐車場代"></label>
+  <label class="fld"><span>項目名</span><input id="f-name" data-k="name" value="${esc(F.name)}" placeholder="例：道具代"></label>
   <div class="fld"><span>種類</span><div class="seg"><button class="${F.sign>0?'on':''}" data-act="fSign" data-v="1">支給に加える</button><button class="${F.sign<0?'on':''}" data-act="fSign" data-v="-1">差し引く</button></div></div>
   <div class="sheet-actions">${F.id?'<button class="btn danger" data-act="adjDel">削除</button>':''}<button class="btn primary grow" data-act="adjSave">保存する</button></div>`)}
 
@@ -440,16 +461,17 @@ function slipHTML(sl,edit){const st=S.settings;
   <div class="tbl-wrap"><table class="slip-tb"><thead><tr><th>現場</th><th>日数</th><th>金額</th></tr></thead>
   <tbody>${sl.lines.length?sl.lines.map(l=>`<tr><td>${esc(l.name)}<small>${esc(l.note)}</small></td><td>${dayStr(l.days)}</td><td>${yen(l.amt)}</td></tr>`).join(''):'<tr><td colspan="3" class="muted">この期間の作業記録はありません</td></tr>'}</tbody>
   <tfoot><tr><th>作業代 計</th><td>${dayStr(sl.days)}日</td><td>${yen(sl.sub)}</td></tr></tfoot></table></div>
-  <div>${sl.adjs.map(a=>edit?`<label class="adj-row"><span>${a.sign>0?'＋':'－'} ${esc(a.name)}</span><input id="adj-${esc(a.id)}" data-adj="${esc(a.id)}" inputmode="numeric" value="${a.val||''}" placeholder="0"></label>`:(a.val?`<div class="adj-row"><span>${a.sign>0?'＋':'－'} ${esc(a.name)}</span><span class="num">${yen(a.val)}</span></div>`:'')).join('')}</div>
+  <div>${sl.fare||(edit&&!sl.adjs.some(a=>a.old))?`<div class="adj-row"><span>＋ 交通費<small>${sl.fareNote||'作業の記録に入れると合計されます'}</small></span><span class="num">${yen(sl.fare)}</span></div>`:''}${sl.adjs.map(a=>edit?`<label class="adj-row"><span>${a.sign>0?'＋':'－'} ${esc(a.name)}</span><input id="adj-${esc(a.id)}" data-adj="${esc(a.id)}" inputmode="numeric" value="${a.val||''}" placeholder="0"></label>`:(a.val?`<div class="adj-row"><span>${a.sign>0?'＋':'－'} ${esc(a.name)}</span><span class="num">${yen(a.val)}</span></div>`:'')).join('')}</div>
   <div class="net"><span>差引支給額</span><strong class="num">${yen(sl.net)}</strong></div></div>`}
 function renderSlip(){const sl=calcSlip(ui.slip.cid,ui.slip.key);if(!sl){closeSheet();return}
   openSheet(`${sheetHead('明細の確認')}${slipHTML(sl,true)}
+  <p class="note">交通費は作業の記録から自動で合計します。直すときは「記録」でその日を開いてください。</p>
   <p class="note">手当・控除の欄は入力すると自動で保存されます。金額を直したいときは「調整」に入れてください（マイナスも可）。</p>
   <div class="sheet-actions col"><button class="btn primary wide" data-act="slipImg">画像にして保存・送る</button>${TOP?'<button class="btn wide" data-act="slipPrint">PDFにする（印刷画面から）</button>':''}</div>`,true)}
 function fit(x,t,w){t=String(t||'');if(x.measureText(t).width<=w)return t;while(t&&x.measureText(t+'…').width>w)t=t.slice(0,-1);return t+'…'}
 function slipCanvas(sl){
   const W=1080,P=72,RH=112,adjR=sl.adjs.filter(a=>a.val);
-  const H=560+Math.max(1,sl.lines.length)*RH+96+adjR.length*64+220;
+  const H=560+Math.max(1,sl.lines.length)*RH+96+(sl.fare?100:0)+adjR.length*64+220;
   const cv=document.createElement('canvas');cv.width=W;cv.height=H;const x=cv.getContext('2d');
   const FF='"Hiragino Sans","Hiragino Kaku Gothic ProN","BIZ UDPGothic","Noto Sans JP",sans-serif';
   const font=(s,w)=>x.font=`${w||400} ${s}px ${FF}`;
@@ -465,6 +487,7 @@ function slipCanvas(sl){
   sl.lines.forEach(l=>{font(32,700);L(fit(x,l.name,560),P+18,y+50);font(24);L(fit(x,l.note,600),P+18,y+88,mut);
     font(32);L(dayStr(l.days),W-P-300,y+50,ink,'right');L(yen(l.amt),W-P-18,y+50,ink,'right');y+=RH;x.fillStyle=ln;x.fillRect(P,y-1,W-2*P,2)});
   x.fillStyle=ink;x.fillRect(P,y,W-2*P,3);font(32,700);L('作業代 計',P+18,y+62);L(dayStr(sl.days)+'日',W-P-300,y+62,ink,'right');L(yen(sl.sub),W-P-18,y+62,ink,'right');y+=96;
+  if(sl.fare){font(30);L('＋ 交通費',P+18,y+42);L(yen(sl.fare),W-P-18,y+42,ink,'right');font(24);L(sl.fareNote,P+18,y+78,mut);y+=100}
   font(30);adjR.forEach(a=>{L(`${a.sign>0?'＋':'－'} ${a.name}`,P+18,y+42);L(yen(a.val),W-P-18,y+42,ink,'right');y+=64});
   y+=20;x.fillStyle=acc;x.fillRect(P,y,W-2*P,120);font(34,700);L('差引支給額',P+28,y+74,'#fff');font(56,700);L(yen(sl.net),W-P-28,y+80,'#fff','right');
   y+=176;const t=new Date();font(24);L(`作成日 ${t.getFullYear()}/${t.getMonth()+1}/${t.getDate()}`,P,y,mut);
@@ -486,8 +509,8 @@ async function offerFile(name,text,mime){
   <label class="fld"><span>${esc(name)}</span><textarea id="expTxt" readonly>${esc(text)}</textarea></label>
   <div class="sheet-actions"><button class="btn primary grow" data-act="copyExp">コピー</button></div>`)}
 function csvText(){const q=v=>{v=String(v??'');return /[",\n]/.test(v)?`"${v.replace(/"/g,'""')}"`:v};
-  const rows=[['日付','現場名','場所','大工','日当']];
-  [...S.records].sort((a,b)=>a.date<b.date?-1:1).forEach(r=>{const s=site(r.siteId)||{};r.workers.forEach(w=>{const c=carp(w.cid);rows.push([r.date,s.name,s.place,c?.name,c?.daily])})});
+  const rows=[['日付','現場名','場所','大工','日当','交通費']];
+  [...S.records].sort((a,b)=>a.date<b.date?-1:1).forEach(r=>{const s=site(r.siteId)||{};r.workers.forEach(w=>{const c=carp(w.cid);rows.push([r.date,s.name,s.place,c?.name,c?.daily,w.fare||0])})});
   return '﻿'+rows.map(r=>r.map(q).join(',')).join('\r\n')}
 
 /* ---------- 操作 ---------- */
@@ -498,11 +521,15 @@ const A={
   editRec:b=>openRec(b.dataset.id),
   recSite:b=>{draft.siteId=b.dataset.id;renderRec()},
   recW:b=>{const i=draft.workers.findIndex(w=>w.cid===b.dataset.id);if(i>=0)draft.workers.splice(i,1);else draft.workers.push({cid:b.dataset.id,days:1});renderRec()},
-  recSame:()=>{const r=[...S.records].sort(byDateDesc)[0];if(!r)return;draft.siteId=r.siteId;draft.workers=r.workers.filter(w=>carp(w.cid)).map(w=>({...w}));renderRec();toast('前回の内容を入れました')},
+  recSame:()=>{const r=[...S.records].sort(byDateDesc)[0];if(!r)return;draft.siteId=r.siteId;draft.workers=r.workers.filter(w=>carp(w.cid)).map(w=>worker(w.cid));renderRec();toast('前回の内容を入れました')},
+  fareLast:b=>{const w=draft.workers.find(w=>w.cid===b.dataset.id);if(w)w.fare=Number(b.dataset.v);renderRec()},
   newSiteFromRec:()=>openSite(null,id=>{if(id)draft.siteId=id;renderRec()}),
   newCarpFromRec:()=>openCarp(null,id=>{if(id&&!draft.workers.some(w=>w.cid===id))draft.workers.push({cid:id,days:1});renderRec()}),
   recSave:async()=>{const d=draft;if(!d.date){toast('日にちを選んでください');return}if(!d.siteId){toast('現場を選んでください');return}if(!d.workers.length){toast('来た大工を選んでください');return}
+    const bad=d.workers.find(w=>{const t=String(w.fare??'').trim();return t&&!/^[0０]+$/.test(t)&&!(toNum(t)>0)});
+    if(bad){toast(`${carp(bad.cid)?.name||''}さんの交通費は数字で入れてください`);return}
     if(!d.id&&S.records.some(r=>r.date===d.date&&r.siteId===d.siteId)&&!await ask('同じ日・同じ現場の記録がすでにあります。別の記録として保存しますか？','保存する'))return;
+    d.workers=d.workers.map(w=>worker(w.cid,w.fare));
     if(d.id){const i=S.records.findIndex(r=>r.id===d.id);S.records[i]=d}else{d.id=uid();S.records.push(d)}
     save();closeSheet();toast('保存しました')},
   recDel:async()=>{if(!await ask(`${fmtD(draft.date)}の記録を削除しますか？`,'削除する',true))return;S.records=S.records.filter(r=>r.id!==draft.id);save();closeSheet();toast('削除しました')},
@@ -532,7 +559,7 @@ const A={
     if(!await ask(`「${F.name}」さんを削除しますか？`,'削除する',true))return;S.carpenters=S.carpenters.filter(c=>c.id!==F.id);save();closeSheet()},
   editAdj:b=>openAdj(b.dataset.id),
   fSign:b=>{F.sign=Number(b.dataset.v);renderAdj()},
-  adjSave:()=>{if(!F.name.trim()){toast('項目名を入れてください');return}const a={...F,name:F.name.trim()};
+  adjSave:()=>{if(!F.name.trim()){toast('項目名を入れてください');return}const a={...F,name:F.name.trim()};if(a.name!=='交通費')delete a.old;
     if(a.id){S.adjItems[S.adjItems.findIndex(x=>x.id===a.id)]=a}else{a.id=uid();S.adjItems.push(a)}save();closeSheet();toast('保存しました')},
   adjDel:async()=>{if(!await ask(`「${F.name}」を削除しますか？入力済みの金額も明細から消えます。`,'削除する',true))return;S.adjItems=S.adjItems.filter(a=>a.id!==F.id);save();closeSheet()},
   exportJson:()=>offerFile(`大工給与帳_バックアップ_${today()}.json`,JSON.stringify(S),'application/json'),
@@ -546,6 +573,7 @@ const A={
 document.addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(!b)return;const f=A[b.dataset.act];if(f){e.preventDefault();f(b)}});
 document.addEventListener('input',e=>{const t=e.target;
   if(t.id==='rDate'&&draft)draft.date=t.value;
+  if(t.dataset.fare&&draft){const w=draft.workers.find(w=>w.cid===t.dataset.fare);if(w)w.fare=t.value}
   if(t.dataset.k&&F)F[t.dataset.k]=t.value});
 document.addEventListener('change',e=>{const t=e.target;
   if(t.dataset.k&&F)F[t.dataset.k]=t.value;
